@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #pragma once
 #include "Macro.h"
 #include "Box.h"
@@ -89,5 +90,5 @@ __device__ inline void getUnreduceDistance(float* post, float* posct, float dist
 
 template<typename T>
 __inline__ void TOGPU(T* cpu, T* gpu_) {
-	cudaMemcpy(gpu_, cpu, sizeof(T), cudaMemcpyHostToDevice);
+	CUDA_CHECK(cudaMemcpy(gpu_, cpu, sizeof(T), cudaMemcpyHostToDevice));
 }

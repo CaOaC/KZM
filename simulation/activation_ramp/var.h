@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #pragma once
 #include <random>
 
@@ -71,6 +72,11 @@ namespace sim {
 	extern bool isRandConfig;
 	extern bool isCofRij;
 	extern bool isInputFile;
+	extern double kb_start;
+	extern double kb_end;
+	extern int kb_updates;
+	extern int ramp_delay_cycles;
+	extern int ramp_interval_cycles;
 	__device__ __constant__ extern int totalnumber_;
 	__device__ __constant__ extern int activenumber_;
 }

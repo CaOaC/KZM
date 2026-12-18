@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #pragma once
 #include "device_launch_parameters.h"
 #include "cuda_runtime.h"
@@ -24,9 +25,6 @@ public:
 
 	float* dis = nullptr;
 	float* dis_ = nullptr;
-
-	Kappa* kappa = nullptr;
-	Kappa* kappa_ = nullptr;
 
 	ContactMap* cm;
 	ContactMap* cm_;
@@ -70,7 +68,7 @@ public:
 
 __global__ void CalcAfterKickPosition(Prop* prop_, KMC* kmc_, Box* box);
 __global__ void CalcBendingdU(Prop* prop_, KMC* kmc_, Kratky_Porod angle);
-__global__ void CalcRate(KMC* kmc_, Prop* prop_, Kappa* kappa_, curandState* state, float beta, float tau, bool isCofRij);
+__global__ void CalcRate(KMC* kmc_, Prop* prop_, curandState* state, float beta, float tau, bool isCofRij);
 __global__ void CalcGrapplingIndicator(KMC* kmc_, curandState* state, float tau, float* dis_, bool isCofRij);
 __global__ void IsPosDivergency(Prop* prop_, int* isDivergencyed);
 __global__ void UpdateKickPosition(Prop* prop_);
@@ -82,7 +80,7 @@ template<typename BOND>
 inline void Particle::calcPE(Box* box_, BOND& bond)
 {
 	CalcPE << <calc_blocks(sim::totalnumber), THREADS_PERBLOCK >> > (prop_, box_, bond);
-	cudaMemcpy(prop, prop_, sizeof(Prop) * sim::totalnumber, cudaMemcpyDeviceToHost);
+	CUDA_CHECK(cudaMemcpy(prop, prop_, sizeof(Prop) * sim::totalnumber, cudaMemcpyDeviceToHost));
 	float totalPE = 0;
 	for (int i = 0; i < sim::totalnumber; i++) {
 		totalPE += prop[i].pe[0];
@@ -113,7 +111,7 @@ void Particle::runKMC(BOND& bond, NOBOND& nobond, Kratky_Porod angle, Box* box)
 
 		CalcBendingdU << < calc_blocks(sim::activenumber * sim::activenumber), THREADS_PERBLOCK >> > (prop_, kmc_, angle);
 
-		cudaMemset(kmc.sumRate_, 0, sizeof(float));
+		CUDA_CHECK(cudaMemset(kmc.sumRate_, 0, sizeof(float)));
 
 		CalcRate << <calc_blocks(sim::activenumber * sim::activenumber), THREADS_PERBLOCK >> > (kmc_, media::beta);
 

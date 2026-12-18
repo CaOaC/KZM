@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #include "var.h"
 
 namespace media {
@@ -34,11 +35,11 @@ namespace fene {
 }
 
 namespace kick {
-	float kappa_short1 = 0;
-	float kappa_short2 = 0;
-	float kappa_long = 0;
-	float ksb = 1.0;
-	float klb = 1.0;
+	float kappa_short1 = 0.025f;
+	float kappa_short2 = 0.025f;
+	float kappa_long = 0.005f;
+	float ksb = 0;
+	float klb = 0;
 	float ks = 0;
 	float l = 0.005*lj::sigma;
 	float s0 = 1.0;
@@ -50,23 +51,28 @@ namespace var {
 	//Particle
 	unsigned int seed = 114514 + sim::ensembleID; // random number
 	//Box
-	float boxlength = 300 * lj::sigma;
+	float boxlength = 200 * lj::sigma;
 	//host rand engine
 	std::default_random_engine e;
 	std::uniform_real_distribution<float> u(0, 1.0);
 }
 
 namespace sim {
-	int kickTime = 500e4;
+	int kickTime = 5e5;
 	int warm_cycles = 100;
 	float dt = 1.0e-4 / (media::mu);
-	int totalnumber = 5000;
-	int activenumber = 5000;
+	int totalnumber = 3000;
+	int activenumber = 3000;
 	int ensembleID = 1;
 	int stepsPersecond = int(1.0/dt);
-	bool isRandConfig = false;
+	bool isRandConfig = true;
 	bool isCofRij = false;
-	bool isInputFile = true;
+	bool isInputFile = false;
+	double kb_start = 0.0;
+	double kb_end = 1.0;
+	int kb_updates = 0;
+	int ramp_delay_cycles = 5000;
+	int ramp_interval_cycles = 1000;
 	__device__ __constant__ int totalnumber_;
 	__device__ __constant__ int activenumber_; 
 }

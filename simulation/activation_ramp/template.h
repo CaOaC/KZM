@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #pragma once
 
 #include "cuda_runtime.h"
@@ -122,6 +123,7 @@ __global__ void Bond_force_left(Prop* prop_, Box* box_, BOND fene, BOND1 bond1) 
 		for (int j = 0; j < DIMSIZE; j++) {
 			r2 += dist[j] * dist[j];
 		}
+		if (!(r2 > 1e-12f) || !isfinite(r2)) { asm("trap;"); return; }
 		r = sqrtf(r2);
 
 		ff = fene.calcForce(r);
@@ -152,6 +154,7 @@ __global__ void Bond_force_right(Prop* prop_, Box* box_, BOND fene, BOND1 bond1)
 			r2 += dist[j] * dist[j];
 		}
 
+		if (!(r2 > 1e-12f) || !isfinite(r2)) { asm("trap;"); return; }
 		r = sqrtf(r2);
 		ff = fene.calcForce(r);
 		float ff1 = bond1.calcForce(r);

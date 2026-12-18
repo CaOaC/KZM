@@ -1,5 +1,29 @@
+#include "CudaCheck.h"
 #include "InputOutput.h"
 #include <string>
+#include <zlib.h>
+#include <stdlib.h>
+#include <errno.h>
+#ifdef _WIN32
+#include <filesystem>
+#else
+#include <sys/statvfs.h>
+#include <unistd.h>
+#endif
+
+namespace {
+long savedFrames=0;
+const long FRAMES_PER_PART=500;
+void trajectoryPath(char* path,long part) {
+ snprintf(path,256,"./Output/trajectory_kI%.8g_kII%.8g_ems%d.part%04ld.dump.gz",kick::kappa_short1,kick::kappa_long,sim::ensembleID,part);
+}
+void markReady(long part) {
+char path[256],ready[300]; trajectoryPath(path,part);
+snprintf(ready,sizeof(ready),"%s.ready",path); FILE* fp=fopen(ready,"w");
+if(!fp){perror("ready marker");exit(25);} fprintf(fp,"sealed\n");if(fclose(fp)!=0){perror("ready close");exit(25);}
+}
+}
+
 
 InputOutput::InputOutput()
 {
@@ -18,6 +42,10 @@ void InputOutput::outPara()
     fprintf(pFile, "PASSIVENUMBER: %d\n", sim::totalnumber - sim::activenumber);
     fprintf(pFile, "kappa: %f\n", kick::kappa_short1);
     fprintf(pFile, "kappa_long:%f\n", kick::kappa_long);
+    fprintf(pFile, "kb_start: %.17g\nkb_end: %.17g\nkb_updates: %d\n",
+            sim::kb_start, sim::kb_end, sim::kb_updates);
+    fprintf(pFile, "ramp_delay_cycles: %d\nramp_interval_cycles: %d\n",
+            sim::ramp_delay_cycles, sim::ramp_interval_cycles);
     fprintf(pFile, "l: %f\n", kick::l);
     fprintf(pFile, "s0: %f\n", kick::s0);
     fprintf(pFile, "beta: %f\n", media::beta);
@@ -31,84 +59,45 @@ void InputOutput::outPara()
 
 void InputOutput::appendXyzTrajectory(unsigned int dimension, const Particle& particles, bool clearFile)
 {
-    FILE* pFile;
-
-    char FPATH[100] = "";
-    //sprintf(FPATH, "./Output/trajectory_kappa%.1f_%.1f_%.2f_%.2f_%d.dump", kick::kappa_short1, kick::kappa_long, kick::p10, kick::p_slide, sim::ensembleID);
-    //sprintf(FPATH, "./Output/trajectory_tau%.4f_v%.4f.dump", kick::p10, kick::p_slide);
-    sprintf(FPATH, "./Output/trajectory_tau%.4f_v%.4f_ems%d.dump", kick::p10, kick::p_slide, sim::ensembleID);
-    // Wipe existing trajectory file.
-    if (clearFile)
-    {
-        pFile = fopen(FPATH, "w");
-        fclose(pFile);
-        return;
-    }
-
-    pFile = fopen(FPATH, "a");
-    fprintf(pFile, "ITEM: TIMESTEP\n%f\n", particles.kmc->totalKmcTime);
-    fprintf(pFile, "ITEM: BOX BOUNDS pp pp pp\n0 %f\n0 %f\n0 %f\n", var::boxlength, var::boxlength, var::boxlength);
-    fprintf(pFile, "ITEM: NUMBER OF ATOMS\n%d\n", sim::totalnumber);
-    fprintf(pFile, "ITEM: ATOMS id type x y z con_I con_II ix iy iz\n");
-    for (unsigned int i = 0; i < sim::totalnumber; i++)
-    {
-        if (i < sim::activenumber) {
-            if (particles.prop[i].IsActive) {
-                fprintf(pFile, "%d 1 %5.4f %5.4f %5.4f %d %d %d %d %d\n",
-                    i + 1, particles.prop[i].pos[0], particles.prop[i].pos[1], (dimension == 3) ? particles.prop[i].pos[2] : 0, particles.prop[i].kickNumber, particles.prop[i].kickNumber1, particles.prop[i].periodic[0], particles.prop[i].periodic[1], particles.prop[i].periodic[2]);
-            }
-            else {
-                fprintf(pFile, "%d 1 %5.4f %5.4f %5.4f %d %d %d %d %d\n",
-                    i + 1, particles.prop[i].pos[0], particles.prop[i].pos[1], (dimension == 3) ? particles.prop[i].pos[2] : 0, particles.prop[i].kickNumber, particles.prop[i].kickNumber1, particles.prop[i].periodic[0], particles.prop[i].periodic[1], particles.prop[i].periodic[2]);
-            }
+    if(clearFile){savedFrames=0; return;}
+    if(savedFrames%FRAMES_PER_PART==0){
+#ifdef _WIN32
+        if(std::filesystem::space(".").available < 16ULL*1024*1024*1024) {
+            fprintf(stderr,"[FATAL] Less than 16 GiB free\n"); exit(25);
         }
-        else {
-            fprintf(pFile, "%d 2 %5.4f %5.4f %5.4f %d %d %d %d %d\n",
-                i + 1, particles.prop[i].pos[0], particles.prop[i].pos[1], (dimension == 3) ? particles.prop[i].pos[2] : 0, particles.prop[i].kickNumber, particles.prop[i].kickNumber1, particles.prop[i].periodic[0], particles.prop[i].periodic[1], particles.prop[i].periodic[2]);
+#else
+        struct statvfs fs;
+        while(statvfs(".",&fs)==0 && (double)fs.f_bavail*fs.f_frsize<16.0*1024*1024*1024){
+            fprintf(stderr,"[WAIT] Disk below 16 GiB; waiting for verified transfer\n");
+            sleep(60);
         }
-
+#endif
     }
-    fclose(pFile);
+    char path[256]; trajectoryPath(path,savedFrames/FRAMES_PER_PART);
+    gzFile fp=gzopen(path,savedFrames%FRAMES_PER_PART==0?"wb3":"ab3");
+    if(!fp){perror("trajectory open");exit(25);}
+    bool ok=gzprintf(fp,"ITEM: TIMESTEP\n%f\n",particles.kmc->totalKmcTime)>0;
+    ok=ok && gzprintf(fp,"ITEM: BOX BOUNDS pp pp pp\n0 %f\n0 %f\n0 %f\n",var::boxlength,var::boxlength,var::boxlength)>0;
+    ok=ok && gzprintf(fp,"ITEM: NUMBER OF ATOMS\n%d\n",sim::totalnumber)>0;
+    ok=ok && gzprintf(fp,"ITEM: ATOMS id type x y z con_I con_II ix iy iz\n")>0;
+    for(unsigned int i=0;i<sim::totalnumber;++i){
+        ok=ok && gzprintf(fp,"%d %d %5.4f %5.4f %5.4f %d %d %d %d %d\n",i+1,
+          i<sim::activenumber?1:2,particles.prop[i].pos[0],particles.prop[i].pos[1],
+          dimension==3?particles.prop[i].pos[2]:0,particles.prop[i].kickNumber,
+          particles.prop[i].kickNumber1,particles.prop[i].periodic[0],
+          particles.prop[i].periodic[1],particles.prop[i].periodic[2])>0;
+    }
+    int status=gzclose(fp);
+    if(!ok || status!=Z_OK){fprintf(stderr,"[FATAL] trajectory write failed\n");exit(25);}
+    ++savedFrames;
+    if(savedFrames%FRAMES_PER_PART==0)markReady(savedFrames/FRAMES_PER_PART-1);
 }
 
-void InputOutput::appendKickFrequency(Particle& particles, bool clearFile)
+void InputOutput::finishTrajectory(){if(savedFrames>0)markReady((savedFrames-1)/FRAMES_PER_PART);}
+
+void InputOutput::appendKickFrequency(Particle&, bool)
 {
-    FILE* fp;
-    // wipe existing trajectory file
-    char FPATH[100] = "";
-    sprintf(FPATH, "./Output/kicknumber.txt");
-    if (clearFile) {
-        fp = fopen(FPATH, "w");
-        fclose(fp);
-    }
-    else {
-        fp = fopen(FPATH, "a");
-        for (unsigned int i = 0; i < sim::totalnumber; i++) {
-            fprintf(fp, "%d ", particles.prop[i].kickNumber);
-        }
-        fprintf(fp, "\n");
-        fclose(fp);
-    }
-}
-
-void InputOutput::appendKappa(float* kappaShort, float* kappaLong, int t, int ensembleId, bool clearFile) {
-    FILE* fp;
-    // wipe existing trajectory file
-    char FPATH[100] = "";
-    sprintf(FPATH, "./Output/kappavstime_%d.txt", ensembleId);
-    if (clearFile) {
-        fp = fopen(FPATH, "w");
-        fclose(fp);
-    }
-    else {
-        fp = fopen(FPATH, "a");
-        fprintf(fp, "%d ", t);
-        for (unsigned int i = 0; i < 10; i++) {
-            fprintf(fp, "%.6f %.6f ", kappaShort[i], kappaLong[i]);
-        }
-        fprintf(fp, "\n");
-        fclose(fp);
-    }
+    // All per-particle kick counters are retained in the compressed trajectory.
 }
 
 void InputOutput::appendCenterPosition(const Particle& particles, bool clearFile)
@@ -221,7 +210,7 @@ void InputOutput::readTopo(Particle& p)
         }
     }
     fclose(fp);
-    cudaMemcpy(p.prop_, p.prop, sizeof(Prop) * sim::totalnumber, cudaMemcpyHostToDevice);
+    CUDA_CHECK(cudaMemcpy(p.prop_, p.prop, sizeof(Prop) * sim::totalnumber, cudaMemcpyHostToDevice));
 }
 
 void InputOutput::outTopo(Particle& p, Box& box, bool clearFile)
@@ -284,11 +273,10 @@ void InputOutput::outTopo(Particle& p, Box& box, bool clearFile)
 
 void InputOutput::outAdj(Particle& p, int t)
 {
-    cudaMemcpy(p.kmc->flag, p.kmc->flag_, sizeof(int) * sim::activenumber * sim::activenumber, cudaMemcpyDeviceToHost);
+    CUDA_CHECK(cudaMemcpy(p.kmc->flag, p.kmc->flag_, sizeof(int) * sim::activenumber * sim::activenumber, cudaMemcpyDeviceToHost));
     FILE* fp;
     char FPATH[100] = "";
-    //sprintf(FPATH, "./Output/adj/adj_%d.txt",t);
-    sprintf(FPATH, "./Output/adj/adj_tau%4f_v%4f_t%d.txt", t);
+    snprintf(FPATH, sizeof(FPATH), "./Output/adj/adj_%d.txt", t);
     fp = fopen(FPATH, "w");
     for (int i = 0; i < sim::activenumber * sim::activenumber; i++) {
         fprintf(fp, "%d\n", p.kmc->flag[i]);
@@ -305,5 +293,5 @@ void InputOutput::readAdj(Particle& p, const char* filename) {
         fscanf(fp, "%d", &p.kmc->flag[i]);
     }
     fclose(fp);
-    cudaMemcpy(p.kmc->flag_, p.kmc->flag, sizeof(int) * sim::activenumber * sim::activenumber, cudaMemcpyHostToDevice);
+    CUDA_CHECK(cudaMemcpy(p.kmc->flag_, p.kmc->flag, sizeof(int) * sim::activenumber * sim::activenumber, cudaMemcpyHostToDevice));
 }

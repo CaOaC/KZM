@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #include "Interract.h"
 #include <math.h>
 

@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #pragma once
 #include "Macro.h"
 #include "var.h"
@@ -14,14 +15,9 @@ struct Prop
 	int periodic[DIMSIZE];
 	float pe[2];
 	bool IsActive;
-	//float kappa;
+	float kappa;
 	int kickNumber;
 	int kickNumber1;
-};
-
-struct Kappa {
-	float kl;
-	float ks;
 };
 
 struct Adj {

@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #pragma once
 #include "Particle.h"
 #include "Cell.h"
@@ -65,7 +66,7 @@ inline void System::runKMC(Particle& p, Cell& c, BOND& bond, BOND1& bond1, NOBON
 
 	CalcGrapplingIndicator << <calc_blocks(sim::activenumber * sim::activenumber), THREADS_PERBLOCK >> > (p.kmc_, p.states, this->tau, p.dis_, sim::isCofRij);
 
-	CalcRate << <calc_blocks(sim::activenumber * sim::activenumber), THREADS_PERBLOCK >> > (p.kmc_, p.prop_, p.kappa_, p.states, media::beta, this->tau, sim::isCofRij);
+	CalcRate << <calc_blocks(sim::activenumber * sim::activenumber), THREADS_PERBLOCK >> > (p.kmc_, p.prop_, p.states, media::beta, this->tau, sim::isCofRij);
 
 	Update_flag << <calc_blocks(sim::activenumber * sim::activenumber), THREADS_PERBLOCK >> > (p.kmc_, p.prop_, media::beta, p.states, kick::p10, kick::p_slide);
 

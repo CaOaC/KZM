@@ -1,0 +1,15 @@
+__pycache__/
+*.o
+*.d
+*.obj
+*.lib
+*.exp
+*.log
+kickModel
+kickModel.exe
+Input/
+Output/
+runs/
+validation/
+logs/
+submission.txt

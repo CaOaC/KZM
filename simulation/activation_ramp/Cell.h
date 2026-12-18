@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #pragma once
 #include "Macro.h"
 #include "Box.h"

@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #include "Cell.h"
 #include <math.h>
 #include "curand_kernel.h"
@@ -39,11 +40,11 @@ __device__ __host__ int Cell::getcellnum()
 
 void Cell::memory()
 {
-	cudaMalloc((void**)&cell_list, sizeof(Node) * sim::totalnumber);
-	cudaMalloc((void**)&cell_head, sizeof(int) * getcellnum());
-	cudaMemset(cell_head, -1, sizeof(int) * getcellnum());
-	cudaMalloc((void**)&key, sizeof(int) * getcellnum());
-	cudaMemset(key, -1, sizeof(int) * getcellnum());
+	CUDA_CHECK(cudaMalloc((void**)&cell_list, sizeof(Node) * sim::totalnumber));
+	CUDA_CHECK(cudaMalloc((void**)&cell_head, sizeof(int) * getcellnum()));
+	CUDA_CHECK(cudaMemset(cell_head, -1, sizeof(int) * getcellnum()));
+	CUDA_CHECK(cudaMalloc((void**)&key, sizeof(int) * getcellnum()));
+	CUDA_CHECK(cudaMemset(key, -1, sizeof(int) * getcellnum()));
 }
 
 
@@ -53,7 +54,7 @@ void Cell::initial()
 
 void Cell::reset_celllist()
 {
-	cudaMemset(cell_head, -1, sizeof(int) * getcellnum());
+	CUDA_CHECK(cudaMemset(cell_head, -1, sizeof(int) * getcellnum()));
 }
 
 
@@ -131,6 +132,7 @@ __global__ void CalcNoBondForce(Prop* prop_, Cell c, SC nobond, Box* box) {
 				r2 += dist[i] * dist[i];
 			}
 			//printf("%f\n", r2);
+			if (!(r2 > 1e-12f) || !isfinite(r2)) { asm("trap;"); return; }
 			float r = sqrtf(r2);
 			//if (r < 0.8) r = 0.8;
 			float ff = nobond.calcForce(r);
@@ -187,7 +189,8 @@ __global__ void CountCij(Cell c, Particle p, Box* box) {
 			r2 += dist[i] * dist[i];
 		}
 		//printf("%f\n", r2);
-		float r = sqrtf(r2);
+		if (!(r2 > 1e-12f) || !isfinite(r2)) { asm("trap;"); return; }
+			float r = sqrtf(r2);
 		if (r < 2) {
 			atomicAdd(&p.cm->CM_[tid * sim::totalnumber_ + tid_compare], 1);
 		}

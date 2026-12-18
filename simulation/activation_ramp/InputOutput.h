@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #pragma once
 
 #include "var.h"
@@ -15,12 +16,11 @@ public:
 	void readAdj(Particle& p, const char* filename);
 	void outPara();
 	void appendXyzTrajectory(unsigned int dimension, const Particle& particles, bool clearFile);
+	void finishTrajectory();
 	void appendKickFrequency(Particle& particles, bool clearFile);
 	void appendCenterPosition(const Particle& particles, bool clearFile);
 	void outContactMap(Particle& p);
 	void outDistanceMap(Particle& p, int cnt);
 	void appendCorrelationTrajectory(const Particle& particles, bool clearFile);
 	void readTopo(Particle& p);
-	//void appendKappa(float* kappaShort, float* kappaLong, int t, bool clearFile);
-	void appendKappa(float* kappaShort, float* kappaLong, int t, int ensembleId, bool clearFile);
 };

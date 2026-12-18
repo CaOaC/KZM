@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #include "System.h"
 
 System::System()
@@ -10,7 +11,7 @@ System::~System()
 
 void System::memory()
 {
-	cudaError_t err = cudaMallocManaged((void**)&isDivergencyed, sizeof(int));
+	CUDA_CHECK(cudaMallocManaged((void**)&isDivergencyed, sizeof(int)));
 }
 
 __global__ void CalcDistance(Prop* prop_, float* dis_) {

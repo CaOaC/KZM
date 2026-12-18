@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #pragma once
 #define DIMSIZE 3
 #define MAX_BONDS 15

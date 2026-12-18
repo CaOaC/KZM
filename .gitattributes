@@ -1,0 +1,7 @@
+* text=auto
+*.sh text eol=lf
+*.sbatch text eol=lf
+*.tsv text eol=lf
+*.cmd text eol=crlf
+Makefile text eol=lf
+simulation/activation_ramp/initial/N5000.txt -text

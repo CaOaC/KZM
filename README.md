@@ -2,77 +2,65 @@
 
 CUDA simulator for *Dynamics of Symmetry Breaking and Defect Generation in a Single Ideal Motorized Chromosome as It Undergoes Mitosis*.
 
-## ✨ Features
+## Binding-rate ramp
 
-- Simulates finite-rate activation of condensin I and II in an $N$-bead chromosome starting from an interphase conformation.
-- Tracks the folding dynamics in which left- and right-handed helical domains emerge and meet at boundaries called perversions.
-- Saves LAMMPS-style trajectories and records motor activity along the chromosome.
+The [CUDA simulator](simulation/activation_ramp/) varies the binding parameter $k_b$ from 0 to 1 in equal steps. Both binding channels use the same value (`ksb = klb = kb`). The kick activities stay fixed at $\kappa_{\mathrm{I}} = 0.025$ and $\kappa_{\mathrm{II}} = 0.005$ throughout each run. The [previous version](https://github.com/CaOaC/KZM/tree/v1.0.0) varied motor activity instead.
 
-## 📦 Dependencies
+The four runs start from the same [5,000-bead conformation](simulation/activation_ramp/initial/N5000.txt) and use distinct dynamics seeds. Each rate has one trajectory. A KMC cycle lasts 10 time units. After a delay of 5,000 cycles, the first increment occurs at $t=60{,}000$ and subsequent increments are 10,000 time units apart. For $n$ increments, the value after update $j$ is $j/n$.
 
-- Linux and GNU Make
-- NVIDIA CUDA Toolkit with `nvcc` and cuRAND
-- CUDA-compatible host compiler with C++17 support
-- NVIDIA GPU and a compatible driver for execution
+| Index | Steps | Mean rate per time unit | Time at $k_b=1$ | End time |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 550 | 1.81818e-7 | 5,550,000 | 5,551,000 |
+| 1 | 184 | 5.43478e-7 | 1,890,000 | 1,891,000 |
+| 2 | 55 | 1.81818e-6 | 600,000 | 601,000 |
+| 3 | 6 | 1.66667e-5 | 110,000 | 111,000 |
 
-The build was verified with CUDA 12.2 and GCC 7.3.1.
+## Build
 
-## 🚀 Usage
-
-### Build
-
-Clone the repository and build the [CUDA simulator](simulation/activation_ramp/).
+Use an NVIDIA GPU, a compatible driver, CUDA Toolkit with `nvcc` and cuRAND, a C++17 host compiler, zlib development files and Python 3.8 or later. The Python runner uses the standard library.
 
 ```bash
-git clone git@github.com:CaOaC/KZM_Perversion.git
-cd KZM_Perversion/simulation/activation_ramp
-mkdir -p Input Output
-make
+git clone https://github.com/CaOaC/KZM.git
+cd KZM/simulation/activation_ramp
 ```
 
-The build produces `kickModel` in the current directory. The [Makefile](simulation/activation_ramp/Makefile) targets `sm_80` by default. Set `ARCH_SM` to the compute capability of your GPU without the decimal point. Run `make clean` before rebuilding for a different GPU architecture.
+On Linux, run `make ARCH_SM=80` with GNU Make. Adjust `ARCH_SM` to your GPU's compute capability without the decimal point. Run `make clean` before changing architectures.
 
-### Input
+On Windows, open an x64 Visual Studio 2022 developer shell. Set `ZLIB_ROOT` to the folder containing `include/zlib.h` and `lib/zlibstatic.lib` (default: `%CONDA_PREFIX%\Library`). Set `CUDA_ARCH` if your GPU needs a target other than `86`. Run `.\build_windows.cmd` in PowerShell.
 
-Supply the $N$-bead starting conformation as `Input/Interphase.txt`, with one row per bead in polymer contour order.
+## Run
 
-### Run
-
-Run from the directory containing `kickModel` and `Input/Interphase.txt`.
+From `simulation/activation_ramp`, generate the plan, run a short GPU check for all four rates, then run the fastest full trajectory:
 
 ```bash
-./kickModel
+python ramp.py plan
+python ramp.py preflight
+python ramp.py run --index 3
 ```
 
-- Change the bead counts and other simulation defaults in [`var.cu`](simulation/activation_ramp/var.cu).
-- Change the condensin activation schedule in [`main.cu`](simulation/activation_ramp/main.cu).
+Use `python3` if needed. Select indices 0, 1 or 2 for the slower ramps. The runner refuses to overwrite an existing run. To use the lower activities, set `KI, KII = 0.0025, 0.0005` in [ramp.py](simulation/activation_ramp/ramp.py). Use a fresh output directory for a new batch. Regenerate [params.tsv](simulation/activation_ramp/params.tsv) with `plan` and repeat `preflight` after changing the configuration or executable. The TSV is a generated record, not the configuration file.
 
-Rebuild with `make` after editing the source.
+For Slurm, set any required partition, account and time limits in the two `.sbatch` files. Load your CUDA and Python environment or export `KZM_ENV` as the absolute path to a shell setup script available on all nodes. In a fresh checkout, run `bash submit.sh` to build and submit the GPU preflight followed by the four dependent array tasks. Job IDs go to `submission.txt`.
 
-### Output
+## Read the output
 
-| File in `Output/` | Contents |
+Each `runs/00000X/` contains `params_used.tsv`, `command.json` and the following files:
+
+| File | Contents |
 | --- | --- |
-| `trajectory_tau*_v*_ems*.dump` | LAMMPS-style trajectory with simulation timestamps, box bounds, bead IDs and types, Cartesian coordinates, condensin-I and condensin-II kick counts, and periodic image flags. The `tau` and `v` filename fields store the values of `p10` and `p_slide`. |
-| `kappavstime_<ensemble>.txt` | Activity log. Each row starts with the kick-cycle count, followed by a condensin-I and condensin-II activity pair for each of the ten contour segments. |
+| `Output/kb_vs_time.txt` | Cycle, time, fixed kick activities, both binding parameters and event (`initial`, `frame` or `update`). |
+| `Output/trajectory_*.part*.dump.gz` | Compressed frames with bead IDs, types, coordinates, kick counts and periodic images. Keep each part and its `.ready` marker until verification finishes. |
+| `DONE.json` | Run parameters, input checksum and validation results. Written after checking the time schedule, initial state, finite coordinates and frame count. |
 
-## 📺 Demo
+Frames are saved every 1,000 time units. At equal times the frame is saved **before** the update. For index 3 the frame at 60,000 still has $k_b=0$; the first nonzero frame is at 61,000. The last of 112 frames is the only one at $k_b=1$.
 
-### Activation ramp protocols
-
-<p align="center">
-  <img src="./assets/activation-ramp-protocols.png" width="480" alt="Schematic of fast, intermediate, and slow motor-activity ramps crossing the same critical activity at different times">
-</p>
-
-The schematic shows three linear ramps of condensin-II activity, $\kappa_{\mathrm{II}}(t) = Rt$. Faster ramps reach the critical activity $\kappa_c$ sooner, at $t_c = \kappa_c/R$.
-
-### Dynamics trajectory
+## Original activity-ramp demo (v1.0.0)
 
 <p align="center">
   <img src="./assets/dynamics-trajectory.gif" width="480" alt="Three simulated chromosome copies fold and develop red and blue domains of opposite handedness">
 </p>
 
-Three simulated chromosome copies develop domains of opposite handedness during finite-rate activation. Red and blue indicate the two local handedness states. The white segment at the top marks the region where computing local chirality would require beads beyond the chain end. [Download the original MP4](assets/dynamics-trajectory.mp4?raw=true).
+This animation illustrates the original activity ramp, not the binding-rate runs above. Three simulated chromosome copies develop domains of opposite handedness during finite-rate activation. Red and blue indicate the two local handedness states. The white segment at the top marks the region where computing local chirality would require beads beyond the chain end. [Download the original MP4](assets/dynamics-trajectory.mp4?raw=true).
 
 ## 🧾 Information
 

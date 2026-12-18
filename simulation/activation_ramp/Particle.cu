@@ -1,4 +1,6 @@
+#include "CudaCheck.h"
 #include "Particle.h"
+#include <cmath>
 
 Particle::Particle()
 {
@@ -21,22 +23,17 @@ void Particle::init(Box& box)
 
 void Particle::memory()
 {   
-	cudaMalloc((void**)&prop_, sizeof(Prop) * sim::totalnumber);
-	prop = new Prop[sim::totalnumber];
+	CUDA_CHECK(cudaMalloc((void**)&prop_, sizeof(Prop) * sim::totalnumber));
+	prop = new Prop[sim::totalnumber]();
 
-	cudaMalloc((void**)&states, sizeof(curandState) * sim::totalnumber * sim::totalnumber);
-	cudaMalloc((void**)&cm_, sizeof(ContactMap));
-	cudaMalloc((void**)&kmc_, sizeof(KMC));
+	CUDA_CHECK(cudaMalloc((void**)&states, sizeof(curandState) * sim::totalnumber * sim::totalnumber));
+	CUDA_CHECK(cudaMalloc((void**)&cm_, sizeof(ContactMap)));
+	CUDA_CHECK(cudaMalloc((void**)&kmc_, sizeof(KMC)));
 	cm = new ContactMap();
 	kmc = new KMC();
 
-	cudaMalloc((void**)&dis_, sizeof(float) * sim::totalnumber * sim::totalnumber);
+	CUDA_CHECK(cudaMalloc((void**)&dis_, sizeof(float) * sim::totalnumber * sim::totalnumber));
 	dis = new float[sim::totalnumber * sim::totalnumber];
-
-	cudaMalloc((void**)&kappa_, sizeof(Kappa) * sim::totalnumber);
-	cudaMemset(kappa_, 0, sizeof(Kappa) * sim::totalnumber);
-	kappa = new Kappa[sim::totalnumber];
-	memset(kappa, 0, sizeof(Kappa) * sim::totalnumber);
 
 	//cudaMalloc((void**)&adj_, sizeof(Adj) * sim::totalnumber * sim::totalnumber);
 	//adj = new Adj[N * sim::totalnumber];
@@ -137,20 +134,31 @@ __global__ void InitProp(Prop* prop_, Box box);
 void Particle::initProp(Box& box, bool isRandConfig, bool isInputFile)
 {
 	if (isInputFile) {
-		char inputFilePath[100] = "./Input/Interphase.txt";
+		char inputFilePath[100] = "./Input/interphase.txt";
 		FILE* fp = fopen(inputFilePath, "r");
+        if (!fp) { fprintf(stderr, "[FATAL] Cannot open initial coordinates\n"); exit(21); }
 		for (int i = 0; i < sim::totalnumber; i++) {
-			int temp1, temp2;
-			fscanf(fp, "%d %d", &temp1, &temp2);
-			fscanf(fp, "%f %f %f", &prop[i].pos[0], &prop[i].pos[1], &prop[i].pos[2]);
-			fscanf(fp, "%d %d %d %d", &temp1, &temp2, &temp1, &temp1);
+
+			int id, type, a, b, c, d, e;
+            int got = fscanf(fp, "%d %d %f %f %f %d %d %d %d %d",
+                &id, &type, &prop[i].pos[0], &prop[i].pos[1], &prop[i].pos[2],
+                &a, &b, &c, &d, &e);
+            if (got != 10 || id != i+1) {
+                fprintf(stderr, "[FATAL] Invalid/missing initial particle %d of %d\n", i+1, sim::totalnumber);
+                exit(21);
+            }
 			//printf("%f\n", prop[i].pos[0]);
 			prop[i].IsActive = true;
-			prop[i].periodic[0] = prop[i].periodic[1] = prop[i].periodic[2] = 0;
+			prop[i].periodic[0]=c; prop[i].periodic[1]=d; prop[i].periodic[2]=e;
 		}
-		cudaMemcpy(prop_, prop, sizeof(Prop) * sim::totalnumber, cudaMemcpyHostToDevice);
-	}
-	else {
+        int extra;
+        if (fscanf(fp, "%d", &extra) != EOF) {
+            fprintf(stderr, "[FATAL] Excess initial coordinate records\n"); exit(21);
+        }
+        fclose(fp);
+        CUDA_CHECK(cudaMemcpy(prop_, prop, sizeof(Prop) * sim::totalnumber, cudaMemcpyHostToDevice));
+    }
+    else {
 		if (!isRandConfig) {
 			for (int i = 0; i < sim::totalnumber; i++) {
 				if (i == 0) {
@@ -168,7 +176,7 @@ void Particle::initProp(Box& box, bool isRandConfig, bool isInputFile)
 					prop[i].IsActive = true;
 				}
 			}
-			cudaMemcpy(prop_, prop, sizeof(Prop) * sim::totalnumber, cudaMemcpyHostToDevice);
+			CUDA_CHECK(cudaMemcpy(prop_, prop, sizeof(Prop) * sim::totalnumber, cudaMemcpyHostToDevice));
 		}
 		else {
 			float theta = var::u(var::e) * PI;
@@ -199,10 +207,39 @@ void Particle::initProp(Box& box, bool isRandConfig, bool isInputFile)
 					}
 				}
 			}
-			cudaMemcpy(prop_, prop, sizeof(Prop) * sim::totalnumber, cudaMemcpyHostToDevice);
+			CUDA_CHECK(cudaMemcpy(prop_, prop, sizeof(Prop) * sim::totalnumber, cudaMemcpyHostToDevice));
 		}
 	}
-	cudaMemcpy(prop_, prop, sizeof(Prop) * sim::totalnumber, cudaMemcpyHostToDevice);
+    for (int i=0; i<sim::totalnumber; ++i) {
+        for (int k=0; k<3; ++k) {
+            if (!std::isfinite(prop[i].pos[k]) || prop[i].pos[k]<0 || prop[i].pos[k]>=box.d[k]) {
+                fprintf(stderr, "[FATAL] Invalid/out-of-box initial particle %d\n", i+1); exit(22);
+            }
+        }
+        for (int j=0; j<i; ++j) {
+            double r2=0;
+            for(int k=0;k<3;++k) {
+                double q=prop[i].pos[k]-prop[j].pos[k];
+                q -= nearbyint(q/box.d[k])*box.d[k];
+                r2+=q*q;
+            }
+            if (r2 < 1e-12) {
+                fprintf(stderr, "[FATAL] Overlapping initial particles %d %d\n",i+1,j+1); exit(22);
+            }
+        }
+    }
+    printf("[INIT] mode=%s N=%d an=%d seed=%u finite/nonoverlapping=true\n",
+        isInputFile ? "file" : (isRandConfig ? "random" : "straight"),
+        sim::totalnumber,sim::activenumber,var::seed);
+    for (int i = 0; i < sim::totalnumber; i++) {
+        if (i < 0.5*sim::totalnumber) {
+			prop[i].kappa = kick::kappa_short1;
+		}
+		else {
+			prop[i].kappa = kick::kappa_short2;
+		}
+	}
+	CUDA_CHECK(cudaMemcpy(prop_, prop, sizeof(Prop) * sim::totalnumber, cudaMemcpyHostToDevice));
 }
 
 __global__ void InitProp(Prop* prop_, Box box){
@@ -241,8 +278,8 @@ __global__ void InitProp(Prop* prop_, Box box){
 /*
 void Particle::updateKickPosition()
 {
-	cudaMemcpy(kmc.rate, kmc.rate_, sizeof(float) * sim::activenumber * sim::activenumber, cudaMemcpyDeviceToHost);
-	cudaMemcpy(&kmc.sumRate, kmc.sumRate_, sizeof(float), cudaMemcpyDeviceToHost);
+	CUDA_CHECK(cudaMemcpy(kmc.rate, kmc.rate_, sizeof(float) * sim::activenumber * sim::activenumber, cudaMemcpyDeviceToHost));
+	CUDA_CHECK(cudaMemcpy(&kmc.sumRate, kmc.sumRate_, sizeof(float), cudaMemcpyDeviceToHost));
 
 	float rd = var::u(var::e) * kmc.sumRate;
 	//printf("%f\n", kmc.sumRate);
@@ -257,8 +294,8 @@ void Particle::updateKickPosition()
 				kmc.rate[tid] = sum_rate;
 				if (rd < sum_rate) {
 					succeed = true;
-					cudaMemcpy(prop_[i].pos, kmc.kickpos_[tid].e, sizeof(float) * DIMSIZE, cudaMemcpyDeviceToDevice);
-					cudaMemcpy(prop_[j].pos, kmc.kickpos_[j*sim::activenumber + i].e, sizeof(float) * DIMSIZE, cudaMemcpyDeviceToDevice);
+					CUDA_CHECK(cudaMemcpy(prop_[i].pos, kmc.kickpos_[tid].e, sizeof(float) * DIMSIZE, cudaMemcpyDeviceToDevice));
+					CUDA_CHECK(cudaMemcpy(prop_[j].pos, kmc.kickpos_[j*sim::activenumber + i].e, sizeof(float) * DIMSIZE, cudaMemcpyDeviceToDevice));
 					break;
 				}
 			}
@@ -347,7 +384,7 @@ __global__ void CalcGrapplingIndicator(KMC* kmc_, curandState* state, float tau,
 	}
 }
 
-__global__ void CalcRate(KMC* kmc_, Prop* prop_, Kappa* kappa_, curandState* state, float beta, float tau, bool isCofRij=false) {
+__global__ void CalcRate(KMC* kmc_, Prop* prop_, curandState* state, float beta, float tau, bool isCofRij=false) {
 	int tid = threadIdx.x + blockDim.x * blockIdx.x;
 	if (tid < sim::activenumber_ * sim::activenumber_) {
 
@@ -360,10 +397,10 @@ __global__ void CalcRate(KMC* kmc_, Prop* prop_, Kappa* kappa_, curandState* sta
 				dU = kmc_->dU_[tid];
 				if (dU < -1.0) dU = -1.0;
 				if (SHORTDIS) {
-					kmc_->rate_[tid] = 0.5 * (kappa_[i].ks + kappa_[j].ks) * expf(-kmc_->s * beta * dU);
+					kmc_->rate_[tid] = 0.5 * (prop_[i].kappa + prop_[j].kappa) * expf(-kmc_->s * beta * dU);
 				}
 				else {
-					kmc_->rate_[tid] = 0.5 * (kappa_[i].kl + kappa_[j].kl) * expf(-kmc_->s * beta * dU);
+					kmc_->rate_[tid] = kmc_->kappa_long * expf(-kmc_->s * beta * dU);
 				}
 				rate = kmc_->rate_[tid];
 
@@ -568,7 +605,7 @@ int Particle::get_bondnumber()
 __global__ void Calc_dis_sq(Prop* prop_, Rg rg, int N);
 void Particle::calcRg()
 {
-	cudaMemcpy(prop, prop_, sizeof(Prop) * sim::totalnumber, cudaMemcpyDepropiceToHost);
+	CUDA_CHECK(cudaMemcpy(prop, prop_, sizeof(Prop) * sim::totalnumber, cudaMemcpyDepropiceToHost));
 	float dist[3] = {0,0,0};
 	for (int i = 0; i < N; i++) {
 		for (int j = 0; j < DIMSIZE; j++) {
@@ -582,10 +619,10 @@ void Particle::calcRg()
 		//printf("%f\n", rg.centerPos[i]);
 	}
 	
-	cudaMemset(rg.Rg_, 0, sizeof(float));
+	CUDA_CHECK(cudaMemset(rg.Rg_, 0, sizeof(float)));
 	Calc_dis_sq << <calc_blocks(sim::totalnumber), THREADS_PERBLOCK >> > (prop_, rg, N);
 
-	cudaMemcpy(&rg.Rg, rg.Rg_, sizeof(float), cudaMemcpyDepropiceToHost);
+	CUDA_CHECK(cudaMemcpy(&rg.Rg, rg.Rg_, sizeof(float), cudaMemcpyDepropiceToHost));
 }
 */
 
@@ -623,7 +660,10 @@ __global__ void CalcBendingForce(Prop* prop_, float ka) {
 	float r_12_sq = calcDist_Squared(posProp_12);
 	float r_32_sq = calcDist_Squared(posProp_32);
 
-	float product_module = sqrtf(r_12_sq * r_32_sq) / ka;
+	if (!(r_12_sq > 1e-12f) || !(r_32_sq > 1e-12f) || !isfinite(r_12_sq*r_32_sq)) {
+        asm("trap;"); return;
+    }
+    float product_module = sqrtf(r_12_sq * r_32_sq) / ka;
 	float dotProduct = posProp_12[0] * posProp_32[0] + posProp_12[1] * posProp_32[1] + posProp_12[2] * posProp_32[2];
 
 	float force[3][3];
@@ -671,44 +711,44 @@ __global__ void CalcSphereConfineForce(Particle p, Box* box, SPHRERCONFIE sphere
 
 void Rg::memory()
 {
-	cudaMalloc((void**)&dis_sq_, sizeof(float) * sim::totalnumber);
-	cudaMalloc((void**)&Rg_, sizeof(float));
+	CUDA_CHECK(cudaMalloc((void**)&dis_sq_, sizeof(float) * sim::totalnumber));
+	CUDA_CHECK(cudaMalloc((void**)&Rg_, sizeof(float)));
 }
 
 void KMC::memory()
 {
 	rate = new float[sim::activenumber* sim::activenumber];
 
-	cudaMalloc((void**)&dU_, sizeof(float) * sim::activenumber * sim::activenumber);
+	CUDA_CHECK(cudaMalloc((void**)&dU_, sizeof(float) * sim::activenumber * sim::activenumber));
 
-	cudaMalloc((void**)&rate_, sizeof(float) * sim::activenumber * sim::activenumber);
+	CUDA_CHECK(cudaMalloc((void**)&rate_, sizeof(float) * sim::activenumber * sim::activenumber));
 
-	cudaMalloc((void**)&kickpos_, sizeof(V3) * sim::activenumber * sim::activenumber);
+	CUDA_CHECK(cudaMalloc((void**)&kickpos_, sizeof(V3) * sim::activenumber * sim::activenumber));
 
-	cudaMalloc((void**)&kickdpos_, sizeof(V3) * sim::activenumber * sim::activenumber);
+	CUDA_CHECK(cudaMalloc((void**)&kickdpos_, sizeof(V3) * sim::activenumber * sim::activenumber));
 
-	cudaMalloc((void**)&flag_, sizeof(int) * sim::activenumber * sim::activenumber);
+	CUDA_CHECK(cudaMalloc((void**)&flag_, sizeof(int) * sim::activenumber * sim::activenumber));
 
-	cudaMemset(flag_, 0, sizeof(int) * sim::activenumber * sim::activenumber);
+	CUDA_CHECK(cudaMemset(flag_, 0, sizeof(int) * sim::activenumber * sim::activenumber));
 
 	flag = new int[sim::activenumber * sim::activenumber];
 }
 
 void ContactMap::memory()
 {
-	cudaMalloc((void**)&CM_, sizeof(int) * sim::totalnumber * sim::totalnumber);
-	cudaMemset(CM_, 0, sizeof(int) * sim::totalnumber * sim::totalnumber);
+	CUDA_CHECK(cudaMalloc((void**)&CM_, sizeof(int) * sim::totalnumber * sim::totalnumber));
+	CUDA_CHECK(cudaMemset(CM_, 0, sizeof(int) * sim::totalnumber * sim::totalnumber));
 	CM = new int[sim::totalnumber * sim::totalnumber];
 
-	cudaMalloc((void**)&dis_, sizeof(float) * sim::totalnumber * sim::totalnumber);
-	cudaMemset(dis_, 0, sizeof(float) * sim::totalnumber * sim::totalnumber);
+	CUDA_CHECK(cudaMalloc((void**)&dis_, sizeof(float) * sim::totalnumber * sim::totalnumber));
+	CUDA_CHECK(cudaMemset(dis_, 0, sizeof(float) * sim::totalnumber * sim::totalnumber));
 	dis = new float[sim::totalnumber * sim::totalnumber];
 }
 
 void ContactMap::deviceToHost()
 {
-	cudaMemcpy(CM, CM_, sizeof(int) * sim::totalnumber * sim::totalnumber, cudaMemcpyDeviceToHost);
-	cudaMemcpy(dis, dis_, sizeof(float) * sim::totalnumber * sim::totalnumber, cudaMemcpyDeviceToHost);
+	CUDA_CHECK(cudaMemcpy(CM, CM_, sizeof(int) * sim::totalnumber * sim::totalnumber, cudaMemcpyDeviceToHost));
+	CUDA_CHECK(cudaMemcpy(dis, dis_, sizeof(float) * sim::totalnumber * sim::totalnumber, cudaMemcpyDeviceToHost));
 }
 
 

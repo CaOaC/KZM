@@ -1,3 +1,4 @@
+#include "CudaCheck.h"
 #pragma once
 #include "var.h"
 #include "device_launch_parameters.h"
